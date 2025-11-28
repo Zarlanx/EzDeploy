@@ -1,0 +1,126 @@
+terraform {
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "google" {
+  region = "{{ region }}"
+  zone   = "{{ region }}-a"
+}
+
+# Firewall rule
+resource "google_compute_firewall" "app" {
+  name    = "autodeploy-{{ app_name }}-allow"
+  network = "default"
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22", "{{ port }}", "80"{% if expose_https %}, "443"{% endif %}]
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["autodeploy-{{ app_name }}"]
+}
+
+# VM Instance
+resource "google_compute_instance" "app" {
+  name         = "autodeploy-{{ app_name }}"
+  machine_type = "{{ machine_type }}"
+  zone         = "{{ region }}-a"
+
+  tags = ["autodeploy-{{ app_name }}"]
+
+  boot_disk {
+    initialize_params {
+      image = "{{ image }}"
+      size  = {{ disk_size_gb }}
+    }
+  }
+
+  network_interface {
+    network = "default"
+
+    access_config {
+      # Ephemeral public IP
+    }
+  }
+
+  metadata_startup_script = <<-EOF
+    #!/bin/bash
+    set -e
+    
+    # Logging
+    exec > >(tee /var/log/autodeploy.log) 2>&1
+    echo "Starting autodeploy at $(date)"
+    
+    # Update system
+    apt-get update
+    apt-get install -y git curl wget
+    
+    {% if use_docker %}
+    # Install Docker
+    apt-get install -y docker.io
+    systemctl start docker
+    systemctl enable docker
+    
+    # Clone and build
+    git clone ${var.repo_url} /app
+    cd /app
+    
+    # Build and run Docker container
+    docker build -t {{ app_name }} .
+    docker run -d --name {{ app_name }} --restart always -p {{ port }}:{{ port }} {{ app_name }}
+    
+    {% else %}
+    # Install language runtime
+    {{ install_script }}
+    
+    # Clone repository
+    git clone ${var.repo_url} /app
+    cd /app
+    
+    # Install dependencies
+    {{ install_deps_command }}
+    
+    # Start application
+    nohup {{ start_command }} &
+    {% endif %}
+    
+    echo "Autodeploy completed at $(date)"
+  EOF
+
+  service_account {
+    scopes = ["cloud-platform"]
+  }
+
+  labels = {
+    app     = "{{ app_name }}"
+    managed = "autodeploy"
+  }
+}
+
+# Outputs
+output "public_ip" {
+  description = "Public IP address"
+  value       = google_compute_instance.app.network_interface[0].access_config[0].nat_ip
+}
+
+output "instance_name" {
+  description = "Instance name"
+  value       = google_compute_instance.app.name
+}
+
+output "app_url" {
+  description = "Application URL"
+  value       = "http://${google_compute_instance.app.network_interface[0].access_config[0].nat_ip}:{{ port }}"
+}
+
+output "ssh_command" {
+  description = "SSH command"
+  value       = "gcloud compute ssh ${google_compute_instance.app.name} --zone={{ region }}-a"
+}
+
