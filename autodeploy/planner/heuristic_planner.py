@@ -25,7 +25,7 @@ class HeuristicPlanner:
         cloud_provider = self._detect_cloud_provider(user_request)
         
         # Determine deployment type
-        deployment_type = self._determine_deployment_type(analysis)
+        deployment_type = self._determine_deployment_type(analysis, user_request)
         
         # Get region
         region = self._get_region(user_request, cloud_provider)
@@ -62,29 +62,81 @@ class HeuristicPlanner:
         """Detect cloud provider from user request."""
         request_lower = user_request.lower()
         
-        if any(word in request_lower for word in ["aws", "amazon", "ec2", "eks"]):
+        # Currently only AWS is fully implemented
+        if any(word in request_lower for word in ["aws", "amazon", "ec2", "eks", "lambda"]):
             return "aws"
-        if any(word in request_lower for word in ["gcp", "google", "gce", "gke"]):
-            return "gcp"
-        if any(word in request_lower for word in ["azure", "microsoft", "aks"]):
-            return "azure"
+        if any(word in request_lower for word in ["gcp", "google", "gce", "gke", "cloud run", "cloud function"]):
+            return "gcp"  # Planned
+        if any(word in request_lower for word in ["azure", "microsoft", "aks", "azure function"]):
+            return "azure"  # Planned
         
-        # Default to configured provider
-        return config.cloud.provider
+        # Default to AWS (only fully implemented provider)
+        return "aws"
     
-    def _determine_deployment_type(self, analysis: AnalysisResult) -> str:
+    def _detect_deployment_type_from_request(self, user_request: str) -> str:
+        """Detect preferred deployment type from user request."""
+        request_lower = user_request.lower()
+        
+        # Check for serverless keywords
+        if any(word in request_lower for word in ["lambda", "serverless", "function", "faas"]):
+            return "serverless"
+        
+        # Check for Kubernetes keywords
+        if any(word in request_lower for word in ["kubernetes", "k8s", "eks", "gke", "aks", "cluster"]):
+            return "kubernetes"
+        
+        # Check for container keywords
+        if any(word in request_lower for word in ["container", "docker", "ecs", "fargate"]):
+            return "container"
+        
+        return None
+    
+    def _determine_deployment_type(self, analysis: AnalysisResult, user_request: str = "") -> str:
         """Determine the best deployment type."""
+        # Check if user explicitly requested a deployment type
+        requested_type = self._detect_deployment_type_from_request(user_request)
+        if requested_type:
+            return requested_type
+        
         # Priority 1: If K8s config exists, use Kubernetes
         if analysis.kubernetes.has_k8s or analysis.kubernetes.has_helm:
             return "kubernetes"
         
-        # Priority 2: If Docker available, use container or VM with Docker
-        if analysis.docker.has_dockerfile:
-            return "vm"  # VM with Docker for MVP
+        # Priority 2: Simple stateless apps can use serverless
+        if self._is_serverless_candidate(analysis):
+            return "serverless"
         
-        # Priority 3: Serverless for simple stateless apps (stretch goal)
-        # For now, default to VM
+        # Priority 3: If Docker available, use VM with Docker
+        if analysis.docker.has_dockerfile:
+            return "vm"
+        
+        # Default to VM
         return "vm"
+    
+    def _is_serverless_candidate(self, analysis: AnalysisResult) -> bool:
+        """Check if the application is suitable for serverless deployment."""
+        # Serverless-friendly languages
+        serverless_languages = [Language.PYTHON, Language.JAVASCRIPT, Language.TYPESCRIPT, Language.GO]
+        
+        if analysis.language not in serverless_languages:
+            return False
+        
+        # Check for serverless-unfriendly frameworks (stateful, heavy)
+        heavy_frameworks = [Framework.DJANGO, Framework.RAILS, Framework.SPRING, Framework.NEXTJS]
+        if analysis.framework in heavy_frameworks:
+            return False
+        
+        # Don't use serverless if it needs a database provisioned
+        if analysis.database.requires_provisioning:
+            return False
+        
+        # Don't use serverless for multi-service apps
+        if analysis.is_multi_service:
+            return False
+        
+        # Simple Flask, FastAPI, Express apps are good candidates
+        serverless_friendly = [Framework.FLASK, Framework.FASTAPI, Framework.EXPRESS]
+        return analysis.framework in serverless_friendly
     
     def _get_region(self, user_request: str, cloud_provider: str) -> str:
         """Get the deployment region."""
@@ -117,7 +169,7 @@ class HeuristicPlanner:
             "azure": "eastus",
         }
         
-        return defaults.get(cloud_provider, config.cloud.region)
+        return defaults.get(cloud_provider, config.cloud.region or "us-east-1")
     
     def _get_instance_type(self, cloud_provider: str, analysis: AnalysisResult) -> str:
         """Get appropriate instance type."""
@@ -162,10 +214,15 @@ class HeuristicPlanner:
         
         reasons.append(f"Detected {analysis.language.value} application with {analysis.framework.value} framework")
         
-        if use_existing_k8s:
-            reasons.append("Using existing Kubernetes configuration from repository")
+        if deployment_type == "serverless":
+            reasons.append("Using serverless (Lambda) for lightweight, stateless application")
+        elif deployment_type == "kubernetes":
+            if use_existing_k8s:
+                reasons.append("Using existing Kubernetes configuration from repository")
+            else:
+                reasons.append("Using EKS for scalable container orchestration")
         elif use_docker:
-            reasons.append("Using Dockerfile for containerized deployment")
+            reasons.append("Using Dockerfile for containerized deployment on VM")
         else:
             reasons.append("Using cloud-init for direct VM deployment")
         

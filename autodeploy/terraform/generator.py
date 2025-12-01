@@ -30,7 +30,10 @@ class TerraformGenerator:
         self,
         plan: DeploymentPlan,
         analysis: AnalysisResult,
-        output_dir: Path
+        output_dir: Path,
+        deployment_id: str = "",
+        repo_path: Optional[Path] = None,
+        cloud_init_script: Optional[str] = None
     ) -> Path:
         """
         Generate Terraform configuration files.
@@ -39,6 +42,9 @@ class TerraformGenerator:
             plan: Deployment plan
             analysis: Repository analysis
             output_dir: Directory to write Terraform files
+            deployment_id: Unique deployment identifier
+            repo_path: Path to the repository files (for local deployments)
+            cloud_init_script: LLM-generated cloud-init script (for dynamic deployments)
             
         Returns:
             Path to the generated main.tf file
@@ -46,15 +52,23 @@ class TerraformGenerator:
         # Ensure output directory exists
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        # Select template based on provider, deployment type, and orchestration mode
-        template_name = self._get_template_name(
-            plan.cloud_provider,
-            plan.deployment_type,
-            plan.orchestration_mode
-        )
+        # Use dynamic template if cloud_init_script is provided
+        if cloud_init_script and plan.deployment_type == DeploymentType.VM:
+            template_name = "aws/vm-dynamic.tf.j2"
+        else:
+            # Select template based on provider, deployment type, and orchestration mode
+            template_name = self._get_template_name(
+                plan.cloud_provider,
+                plan.deployment_type,
+                plan.orchestration_mode
+            )
         
         # Prepare template variables
-        variables = self._prepare_variables(plan, analysis)
+        variables = self._prepare_variables(plan, analysis, deployment_id, repo_path)
+        
+        # Add cloud_init_script to variables if provided
+        if cloud_init_script:
+            variables["cloud_init_script"] = cloud_init_script
         
         # Render main.tf
         template = self.env.get_template(template_name)
@@ -90,6 +104,7 @@ class TerraformGenerator:
         template_map = {
             (CloudProvider.AWS, DeploymentType.VM): "aws/vm.tf.j2",
             (CloudProvider.AWS, DeploymentType.KUBERNETES): "aws/eks.tf.j2",
+            (CloudProvider.AWS, DeploymentType.SERVERLESS): "aws/lambda.tf.j2",
             (CloudProvider.GCP, DeploymentType.VM): "gcp/vm.tf.j2",
             (CloudProvider.GCP, DeploymentType.KUBERNETES): "gcp/gke.tf.j2",
             (CloudProvider.AZURE, DeploymentType.VM): "azure/vm.tf.j2",
@@ -98,7 +113,7 @@ class TerraformGenerator:
         # Default to AWS VM
         return template_map.get((provider, deployment_type), "aws/vm.tf.j2")
     
-    def _prepare_variables(self, plan: DeploymentPlan, analysis: AnalysisResult) -> dict:
+    def _prepare_variables(self, plan: DeploymentPlan, analysis: AnalysisResult, deployment_id: str = "", repo_path: Optional[Path] = None) -> dict:
         """Prepare variables for template rendering."""
         # Get AMI for the region
         ami_id = AWS_AMIS.get(plan.region, AWS_AMIS["us-east-1"])
@@ -153,6 +168,14 @@ class TerraformGenerator:
             "orchestration_mode": plan.orchestration_mode.value,
             "service_ports": plan.service_ports,
             "services": services,
+            
+            # Deployment ID for unique resource names
+            "deployment_id": deployment_id or "deploy",
+            
+            # File paths for provisioners
+            "repo_path": str(repo_path) if repo_path else "",
+            "ssh_public_key_path": os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/id_rsa.pub"),
+            "ssh_private_key_path": os.getenv("SSH_PRIVATE_KEY_PATH", "~/.ssh/id_rsa"),
         }
     
     def _sanitize_name(self, name: str) -> str:

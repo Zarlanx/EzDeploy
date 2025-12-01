@@ -8,8 +8,8 @@ from enum import Enum
 class CloudProvider(Enum):
     """Supported cloud providers."""
     AWS = "aws"
-    GCP = "gcp"
-    AZURE = "azure"
+    GCP = "gcp"      # Planned
+    AZURE = "azure"  # Planned
 
 
 class DeploymentType(Enum):
@@ -46,18 +46,18 @@ class ResourceRequirements:
         """Get appropriate instance type for provider."""
         instance_map = {
             CloudProvider.AWS: {
-                (1, 512): "t3.micro",
-                (1, 1024): "t3.small",
-                (2, 2048): "t3.medium",
-                (2, 4096): "t3.large",
+                (1, 512): "t3.micro",    # Free tier eligible
+                (1, 1024): "t3.micro",   # Free tier eligible (1GB RAM)
+                (2, 2048): "t3.small",
+                (2, 4096): "t3.medium",
             },
-            CloudProvider.GCP: {
+            CloudProvider.GCP: {  # Planned
                 (1, 512): "e2-micro",
                 (1, 1024): "e2-small",
                 (2, 2048): "e2-medium",
                 (2, 4096): "e2-standard-2",
             },
-            CloudProvider.AZURE: {
+            CloudProvider.AZURE: {  # Planned
                 (1, 512): "Standard_B1s",
                 (1, 1024): "Standard_B1ms",
                 (2, 2048): "Standard_B2s",
@@ -66,12 +66,13 @@ class ResourceRequirements:
         }
         
         # Find best match
-        for (cpu, mem), instance in instance_map[provider].items():
+        provider_map = instance_map.get(provider, instance_map[CloudProvider.AWS])
+        for (cpu, mem), instance in provider_map.items():
             if self.cpu_cores <= cpu and self.memory_mb <= mem:
                 return instance
         
         # Return largest if nothing matches
-        return list(instance_map[provider].values())[-1]
+        return list(provider_map.values())[-1]
 
 
 @dataclass

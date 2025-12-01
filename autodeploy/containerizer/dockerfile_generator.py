@@ -32,7 +32,7 @@ WORKDIR /app
 
 # Install dependencies
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm install --omit=dev
 
 # Copy application
 COPY . .
@@ -47,7 +47,7 @@ WORKDIR /app
 
 # Install dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 
 # Copy and build
 COPY . .
@@ -59,7 +59,7 @@ FROM node:20-alpine
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm install --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/build ./build 2>/dev/null || true
@@ -247,31 +247,24 @@ CMD ["java", "-jar", "app.jar"]
     
     # Framework-specific overrides
     FRAMEWORK_TEMPLATES: Dict[Framework, str] = {
-        Framework.NEXTJS: '''FROM node:20-alpine AS builder
+        Framework.NEXTJS: '''FROM node:20-alpine
 
 WORKDIR /app
 
+# Install dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 
+# Copy source files
 COPY . .
+
+# Build the Next.js app
 RUN npm run build
 
-# Production image
-FROM node:20-alpine
-
-WORKDIR /app
-
 ENV NODE_ENV=production
-
-COPY --from=builder /app/next.config.* ./
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-
 EXPOSE {port}
 
-CMD ["node", "server.js"]
+CMD ["npm", "start"]
 ''',
         Framework.DJANGO: '''FROM python:3.11-slim
 
@@ -365,7 +358,7 @@ CMD ["bundle", "exec", "rails", "server", "-b", "0.0.0.0", "-p", "{port}"]
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm install --omit=dev
 
 COPY . .
 
@@ -378,7 +371,7 @@ CMD ["node", "index.js"]
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 
 COPY . .
 RUN npm run build
@@ -390,7 +383,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm install --omit=dev
 
 COPY --from=builder /app/dist ./dist
 

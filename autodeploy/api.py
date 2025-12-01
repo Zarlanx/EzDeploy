@@ -20,8 +20,8 @@ app = FastAPI(
 
 class CloudProvider(str, Enum):
     aws = "aws"
-    gcp = "gcp"
-    azure = "azure"
+    gcp = "gcp"      # Planned
+    azure = "azure"  # Planned
 
 
 class DeploymentRequest(BaseModel):

@@ -298,7 +298,6 @@ class RepoAnalyzer:
             ".circleci",
             "Jenkinsfile",
             ".travis.yml",
-            "azure-pipelines.yml",
         ]
         
         for pattern in ci_patterns:

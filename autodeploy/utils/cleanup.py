@@ -33,7 +33,7 @@ class ResourceCleaner:
                     path.unlink()
                 logger.debug(f"Removed: {path}")
     
-    def destroy_infrastructure(self) -> bool:
+    def destroy_infrastructure(self, region: str = "us-east-1") -> bool:
         """Destroy provisioned infrastructure."""
         if not self.tf:
             return False
@@ -45,8 +45,19 @@ class ResourceCleaner:
             logger.info("Infrastructure destroyed successfully")
             return True
         except Exception as e:
-            logger.error(f"Failed to destroy infrastructure: {e}")
-            return False
+            logger.error(f"Failed to destroy via Terraform: {e}")
+            logger.info("Attempting AWS CLI cleanup as fallback...")
+            
+            # Fallback to AWS CLI cleanup for orphaned resources
+            try:
+                from autodeploy.utils.aws_cleanup import AWSResourceCleaner
+                cleaner = AWSResourceCleaner(region=region)
+                result = cleaner.full_cleanup()
+                logger.info(f"AWS cleanup: {result}")
+                return result.get("vpcs_cleaned", 0) > 0
+            except Exception as cleanup_error:
+                logger.error(f"AWS CLI cleanup also failed: {cleanup_error}")
+                return False
     
     def cleanup_work_dir(self):
         """Remove entire work directory."""

@@ -1,5 +1,6 @@
 """Main deployment planner."""
 
+from pathlib import Path
 from typing import Optional, List
 
 from autodeploy.models.analysis import AnalysisResult, Language, ServiceType, DatabaseType
@@ -27,30 +28,31 @@ class DeploymentPlanner:
         self.llm_planner = LLMPlanner()
         self.heuristic_planner = HeuristicPlanner()
     
-    def plan(self, user_request: str, analysis: AnalysisResult) -> DeploymentPlan:
+    def plan(self, user_request: str, analysis: AnalysisResult, repo_path: Optional[Path] = None) -> DeploymentPlan:
         """
         Create a deployment plan based on user request and analysis.
         
         Args:
             user_request: Natural language deployment description
             analysis: Repository analysis result
+            repo_path: Path to the repository (for LLM to read README and structure)
             
         Returns:
             DeploymentPlan with full configuration
         """
         # Handle multi-service apps differently
         if analysis.is_multi_service:
-            return self._plan_multi_service(user_request, analysis)
+            return self._plan_multi_service(user_request, analysis, repo_path)
         
-        return self._plan_single_service(user_request, analysis)
+        return self._plan_single_service(user_request, analysis, repo_path)
     
-    def _plan_single_service(self, user_request: str, analysis: AnalysisResult) -> DeploymentPlan:
+    def _plan_single_service(self, user_request: str, analysis: AnalysisResult, repo_path: Optional[Path] = None) -> DeploymentPlan:
         """Plan deployment for a single-service application."""
-        # Try LLM-based planning first
+        # Try LLM-based planning first (with repo context)
         llm_result = None
         if config.llm.api_key:
             try:
-                llm_result = self.llm_planner.plan(user_request, analysis)
+                llm_result = self.llm_planner.plan(user_request, analysis, repo_path)
             except Exception as e:
                 print(f"LLM planning failed, falling back to heuristics: {e}")
         
@@ -107,7 +109,7 @@ class DeploymentPlanner:
             orchestration_mode=OrchestrationMode.NONE,
         )
     
-    def _plan_multi_service(self, user_request: str, analysis: AnalysisResult) -> DeploymentPlan:
+    def _plan_multi_service(self, user_request: str, analysis: AnalysisResult, repo_path: Optional[Path] = None) -> DeploymentPlan:
         """Plan deployment for a multi-service application."""
         # Try LLM-based planning first for cloud/region decisions
         llm_result = None
@@ -232,7 +234,7 @@ class DeploymentPlanner:
         elif "azure" in request_lower or "microsoft" in request_lower:
             cloud_provider = "azure"
         else:
-            cloud_provider = "aws"
+            cloud_provider = "aws"  # Default (only fully implemented)
         
         # Determine orchestration based on complexity
         num_services = len(analysis.services)
@@ -243,7 +245,7 @@ class DeploymentPlanner:
         
         return {
             "cloud_provider": cloud_provider,
-            "region": config.cloud.region,
+            "region": config.cloud.region or "us-east-1",
             "orchestration": orchestration,
             "reasoning": f"Multi-service app with {num_services} services. "
                         f"Using {orchestration} for orchestration.",
@@ -376,13 +378,16 @@ systemctl enable docker
         """Estimate hourly cost."""
         # Approximate costs (USD/hour)
         costs = {
+            # AWS
             "t3.micro": 0.0104,
             "t3.small": 0.0208,
             "t3.medium": 0.0416,
             "t3.large": 0.0832,
+            # GCP (planned)
             "e2-micro": 0.0084,
             "e2-small": 0.0168,
             "e2-medium": 0.0336,
+            # Azure (planned)
             "Standard_B1s": 0.0104,
             "Standard_B1ms": 0.0207,
         }

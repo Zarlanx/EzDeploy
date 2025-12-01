@@ -39,6 +39,11 @@ def deploy(
         "--zip", "-z",
         help="Path to zip file containing the repository"
     ),
+    use_docker: bool = typer.Option(
+        False,
+        "--docker",
+        help="Force deployment using Docker containers"
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -57,7 +62,7 @@ def deploy(
     
         autodeploy deploy -d "Deploy this Flask app on AWS" -r https://github.com/user/repo
         
-        autodeploy deploy -d "Deploy on GCP with a small instance" -z ./my-app.zip
+        autodeploy deploy -d "Deploy with a small instance" -z ./my-app.zip
     """
     if not repo and not zip_file:
         console.print("[red]Error:[/red] Either --repo or --zip must be provided")
@@ -87,12 +92,18 @@ def deploy(
     ) as progress:
         task = progress.add_task("Deploying...", total=None)
         
+        # Add Docker hint to description if --docker flag is used
+        full_description = description
+        if use_docker:
+            full_description = f"{description}. Use Docker containers for deployment."
+        
         result = orchestrator.deploy(
-            description=description,
+            description=full_description,
             repo_url=repo,
             zip_path=str(zip_file) if zip_file else None,
             on_log=on_log,
             dry_run=dry_run,
+            use_docker=use_docker,
         )
     
     if result.status == "success":
@@ -225,6 +236,127 @@ def destroy(
 def version():
     """Show version information."""
     console.print("autodeploy version 0.1.0")
+
+
+@app.command()
+def cleanup(
+    region: str = typer.Option(
+        "us-east-1",
+        "--region", "-r",
+        help="AWS region to cleanup"
+    ),
+    vpc_name: str = typer.Option(
+        "repo-vpc",
+        "--vpc-name",
+        help="VPC name pattern to cleanup"
+    ),
+    key_prefix: str = typer.Option(
+        "repo-",
+        "--key-prefix",
+        help="Key pair prefix to cleanup"
+    ),
+):
+    """
+    Cleanup orphaned AWS resources from failed deployments.
+    
+    This command removes VPCs, subnets, security groups, and key pairs
+    that were left behind by failed deployments.
+    """
+    from autodeploy.utils.aws_cleanup import AWSResourceCleaner
+    
+    console.print(f"[bold]Cleaning up orphaned resources in {region}...[/bold]")
+    
+    cleaner = AWSResourceCleaner(region=region)
+    
+    with console.status("Cleaning up VPCs..."):
+        vpcs = cleaner.cleanup_orphaned_vpcs(name_pattern=vpc_name)
+    
+    with console.status("Cleaning up key pairs..."):
+        keys = cleaner.cleanup_orphaned_key_pairs(prefix=key_prefix)
+    
+    with console.status("Cleaning up Elastic IPs..."):
+        eips = cleaner.cleanup_orphaned_eips()
+    
+    console.print(Panel(
+        f"[green]Cleanup Complete[/green]\n\n"
+        f"• VPCs removed: {vpcs}\n"
+        f"• Key pairs removed: {keys}\n"
+        f"• Elastic IPs released: {eips}",
+        title="AWS Cleanup",
+        border_style="green",
+    ))
+
+
+@app.command()
+def diagnose(
+    host: str = typer.Argument(
+        ...,
+        help="IP address or hostname of the deployed instance"
+    ),
+    ports: str = typer.Option(
+        "3000,8000",
+        "--ports", "-p",
+        help="Comma-separated list of ports to check"
+    ),
+    key_path: str = typer.Option(
+        "~/.ssh/id_rsa",
+        "--key", "-k",
+        help="Path to SSH private key"
+    ),
+):
+    """
+    Run diagnostics on a deployed instance.
+    
+    Checks SSH connectivity, Docker status, container health, 
+    and application logs to help identify deployment issues.
+    """
+    from autodeploy.utils.diagnostics import RemoteDiagnostics
+    
+    port_list = [int(p.strip()) for p in ports.split(",") if p.strip()]
+    
+    console.print(f"[bold]Running diagnostics on {host}...[/bold]\n")
+    
+    diag = RemoteDiagnostics(host, key_path=key_path)
+    results = diag.run_full_diagnostics(expected_ports=port_list)
+    suggestions = diag.get_suggested_fixes(results)
+    
+    # Display results
+    console.print("[bold]Diagnostic Results:[/bold]")
+    for name, result in results.items():
+        status = "[green]✓[/green]" if result.passed else "[red]✗[/red]"
+        console.print(f"  {status} {result.check_name}: {result.message}")
+        if not result.passed and result.details:
+            # Show truncated details
+            details = result.details[:300]
+            if len(result.details) > 300:
+                details += "..."
+            console.print(f"      [dim]{details}[/dim]")
+    
+    console.print()
+    
+    # Show suggestions
+    if suggestions:
+        console.print("[bold yellow]Suggested Fixes:[/bold yellow]")
+        for suggestion in suggestions:
+            console.print(f"  → {suggestion}")
+    else:
+        console.print("[green]All checks passed![/green]")
+    
+    # Summary
+    passed = sum(1 for r in results.values() if r.passed)
+    total = len(results)
+    
+    if passed == total:
+        console.print(Panel(
+            f"[green]All {total} checks passed![/green]",
+            border_style="green"
+        ))
+    else:
+        console.print(Panel(
+            f"[yellow]{passed}/{total} checks passed[/yellow]\n"
+            f"Review the failed checks above.",
+            border_style="yellow"
+        ))
 
 
 def main():

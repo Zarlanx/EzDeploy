@@ -2,6 +2,7 @@
 
 import subprocess
 import json
+import os
 from pathlib import Path
 from typing import Dict, Any, Tuple, Optional
 
@@ -168,7 +169,26 @@ class TerraformRunner:
             
         Returns:
             Tuple of (return_code, stdout, stderr)
-        """
+        """        
+        # Build environment with cloud credentials from config/os.environ
+        env = os.environ.copy()
+        
+        # AWS credentials
+        if config.cloud.aws_access_key:
+            env["AWS_ACCESS_KEY_ID"] = config.cloud.aws_access_key
+        if config.cloud.aws_secret_key:
+            env["AWS_SECRET_ACCESS_KEY"] = config.cloud.aws_secret_key
+        
+        # GCP credentials (for future use)
+        if config.cloud.gcp_credentials:
+            env["GOOGLE_APPLICATION_CREDENTIALS"] = config.cloud.gcp_credentials
+        if config.cloud.gcp_project:
+            env["GOOGLE_PROJECT"] = config.cloud.gcp_project
+        
+        # Azure credentials (for future use)
+        if config.cloud.azure_subscription:
+            env["ARM_SUBSCRIPTION_ID"] = config.cloud.azure_subscription
+        
         try:
             result = subprocess.run(
                 cmd,
@@ -176,6 +196,7 @@ class TerraformRunner:
                 capture_output=True,
                 text=True,
                 timeout=timeout or 300,
+                env=env,
             )
             
             return result.returncode, result.stdout, result.stderr

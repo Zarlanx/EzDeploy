@@ -13,22 +13,22 @@ load_dotenv()
 @dataclass
 class CloudConfig:
     """Cloud provider configuration."""
-    provider: str = "aws"
+    provider: str = "aws"  # aws, gcp (planned), azure (planned)
     region: str = "us-east-1"
     
-    # AWS
+    # AWS (fully implemented)
     aws_access_key: Optional[str] = field(default_factory=lambda: os.getenv("AWS_ACCESS_KEY_ID"))
     aws_secret_key: Optional[str] = field(default_factory=lambda: os.getenv("AWS_SECRET_ACCESS_KEY"))
     aws_default_instance: str = "t3.micro"
-    aws_default_ami: str = "ami-0c55b159cbfafe1f0"  # Ubuntu 22.04
+    aws_default_ami: str = "ami-0c7217cdde317cfec"  # Ubuntu 22.04 in us-east-1
     
-    # GCP
+    # GCP (planned)
     gcp_project: Optional[str] = field(default_factory=lambda: os.getenv("GCP_PROJECT_ID"))
     gcp_credentials: Optional[str] = field(default_factory=lambda: os.getenv("GOOGLE_APPLICATION_CREDENTIALS"))
     gcp_default_machine: str = "e2-micro"
     gcp_default_image: str = "ubuntu-os-cloud/ubuntu-2204-lts"
     
-    # Azure
+    # Azure (planned)
     azure_subscription: Optional[str] = field(default_factory=lambda: os.getenv("AZURE_SUBSCRIPTION_ID"))
     azure_default_size: str = "Standard_B1s"
 
@@ -79,7 +79,7 @@ class Config:
         return cls(
             cloud=CloudConfig(
                 provider=os.getenv("CLOUD_PROVIDER", "aws"),
-                region=os.getenv("CLOUD_REGION", "us-east-1"),
+                region=os.getenv("CLOUD_REGION", "us-east-2"),
             ),
             llm=LLMConfig(
                 provider=os.getenv("LLM_PROVIDER", "openai"),
